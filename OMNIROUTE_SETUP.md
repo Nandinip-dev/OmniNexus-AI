@@ -33,18 +33,18 @@ http://localhost:20128
 6. Check provider connectivity before adding models to a combo.
 7. Configure Claude Code to use the local OmniRoute endpoint, following the integration instructions for the installed OmniRoute and Claude Code versions.
 
-**Version note:** Record the exact OmniRoute version and installation command here after confirming them from the local CLI. They are intentionally not guessed in this document.
+**Version note:** Verified OmniRoute CLI **v3.8.56** (global npm package, Node.js `v24.19.0`). Start the local server with `omniroute serve --no-open`.
 
 ## 3. Connected providers
 
 The provider catalogue and connection checks showed the following providers:
 
-| Provider | What has been verified | Notes |
+| Provider | Current status | Notes |
 |---|---|---|
-| Antigravity | Connection checks and successful model requests | Used by the current `free-stack` combo |
-| OpenRouter | Connection check succeeded; several model tests succeeded | Free-labelled models can still be rate-limited |
-| NVIDIA | Connection check succeeded; NVIDIA model calls are present in usage history | Confirm the exact client and account when reviewing individual calls |
-| Kiro | Provider/model activity is present in usage history | A recorded model name included `claude-sonnet-4.5`; it is not part of the non-Claude model shortlist |
+| OpenRouter | **Active** (`test_status: active`) | API key connection; verified `200 OK` on several `:free` models |
+| NVIDIA | **Active** (`test_status: active`) | API key connection; several Nemotron/Laguna models returned `200 OK` |
+| Antigravity | **Banned / Inactive** (`403 account_deactivated`) | OAuth connection disabled on `2026-12-26T10:45:53Z` (`403` Terms of Service) |
+| Kiro | **Banned / Inactive** (`403 forbidden`) | OAuth connection suspended on `2026-12-25T19:23:49Z` |
 
 A successful connection test only confirms that the provider could be reached at the time of the test. It does not guarantee unlimited quota, permanent availability, or zero cost.
 
@@ -54,14 +54,17 @@ The following results were reported while testing the model catalogue. These are
 
 ### OpenRouter
 
-| Model | Catalogue pricing label | Test result |
+| Model | Live `/api/v1/models` pricing | OmniRoute log result |
 |---|---|---|
-| `openrouter/google/gemma-4-26b-a4b-it:free` | Free | OK |
-| `openrouter/nvidia/nemotron-3.5-lightning:free` | Free | OK — 2.9 seconds |
-| `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Free | OK — 1.3 seconds |
-| `openrouter/z-ai/glm-5.3:free` | Free | Rate limited |
-| `openrouter/google/gemma-4-31b-it:free` | Free | Rate limited |
-| `openrouter/particle-ai/particle-1:free` | Free | Rate limited |
+| `openrouter/nvidia/nemotron-3.5-lightning:free` | `$0` (`prompt=0, completion=0`) | **OK** (`200`, avg ~5.1s) |
+| `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | `$0` (`prompt=0, completion=0`) | **OK** (`200`, avg ~1.2s) |
+| `openrouter/nvidia/nemotron-3.5-super-vl:free` | `$0` (`prompt=0, completion=0`) | **OK** (`200`, ~2.1s) |
+| `openrouter/liquid/lfm-3-1.7b:free` | `$0` (`prompt=0, completion=0`) | **OK** (`200`, ~0.8s) |
+| `openrouter/recursive/flint-v1.1:free` | `$0` (`prompt=0, completion=0`) | **OK** (`200`, ~1.9s) |
+| `openrouter/google/gemma-4-26b-a4b-it:free` | `$0` (`prompt=0, completion=0`) | **Rate limited** (`429`, Google AI Studio upstream) |
+| `openrouter/z-ai/glm-5.3:free` | `$0` | **Rate limited** (`429`) |
+| `openrouter/google/gemma-4-31b-it:free` | `$0` | **Rate limited** (`429`) |
+| `openrouter/particle-ai/particle-1:free` | `$0` | **Rate limited** (`429`) |
 
 ### Antigravity
 
@@ -104,24 +107,15 @@ antigravity/gemini-4-hydrogen-low
 
 The steps included one pinned account and three dynamic-account entries. It used **Round Robin**, which distributes requests across configured targets. Because the entries used the same model, this was primarily account-level rotation rather than model diversity.
 
-### Saved strategy
+### Current saved configuration (`priority`)
 
-The combo was subsequently saved with **Priority** selected.
+The combo is saved with **`priority`** strategy (`maxRetries: 3`, `retryDelayMs: 500`, `fallbackDelayMs: 0`) and the following verified free-tier OpenRouter sequence:
 
-Priority is sequential fallback: OmniRoute tries targets in configured order and may proceed to the next target when the current target meets the configured failover conditions.
+1. `openrouter/nvidia/nemotron-3.5-lightning:free` (Primary — 1M context)
+2. `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` (Backup 1 — 256k context)
+3. `openrouter/nvidia/nemotron-3.5-super-vl:free` (Backup 2 — 1M context)
 
-**Important:** The exact final step list after saving the combo has not yet been captured in the project notes. Do not assume that the proposed Gemma and Nemotron targets were added. Reopen the combo in the dashboard and record its saved model sequence before documenting it as a completed multi-model configuration.
-
-### Recommended future target order
-
-The following is a proposed configuration, not a claim about the currently saved combo:
-
-1. `antigravity/gemini-4-hydrogen-low`
-2. `openrouter/nvidia/nemotron-3.5-lightning:free`
-3. `openrouter/google/gemma-4-26b-a4b-it:free`
-4. `openrouter/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`
-
-Before applying this order, verify account selection, model compatibility, quotas, and the combo's actual failover behavior.
+Antigravity targets were removed because the OAuth account was deactivated (`403`) and its pricing was not confirmed as free. `openrouter/google/gemma-4-26b-a4b-it:free` was excluded pending a retest because it recently returned `429 rate_limited`.
 
 ## 6. Routing and fallback architecture
 
@@ -165,20 +159,19 @@ A saved Priority strategy does not by itself prove that fallback works. Test it 
 
 ## 7. Claude Code connection
 
-Claude Code is used as the coding interface, while OmniRoute acts as the local gateway.
+Claude Code is persistently configured to route through the local OmniRoute gateway via `C:\Users\HP\.claude\settings.json`:
 
-The verified usage history included successful Claude Code client requests routed through the `free-stack` combo to:
+- `model`: `free-stack`
+- `env.ANTHROPIC_BASE_URL`: `http://localhost:20128`
+- `env.ANTHROPIC_MODEL`: `free-stack`
+- `env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY`: `1`
 
-```text
-antigravity/gemini-4-hydrogen-low
-```
-
-The corresponding usage records showed HTTP `200` responses. This confirms that at least those requests passed through OmniRoute and received successful responses from the configured upstream model.
+`omniroute doctor` confirms `OK CLI: Claude Code: Claude Code configured`.
 
 ### Verify a new request
 
-1. Start OmniRoute and confirm the dashboard is reachable.
-2. Start Claude Code with the configured local gateway integration.
+1. Confirm OmniRoute is running (`omniroute doctor`).
+2. Start Claude Code (`claude`).
 3. Send a small, harmless test prompt.
 4. Open the OmniRoute usage page:
    `http://localhost:20128/dashboard/usage`
@@ -190,22 +183,19 @@ Do not publish API keys, access tokens, account identifiers, or unredacted provi
 
 ### Verified
 
-- [x] OmniRoute CLI was installed and available in PowerShell.
-- [x] Local dashboard was accessible.
-- [x] Provider connections were tested.
-- [x] Several OpenRouter and Antigravity models returned successful test results.
-- [x] `free-stack` combo exists.
-- [x] Priority strategy was selected and the combo was saved.
-- [x] Usage history showed successful Claude Code requests through `free-stack` to Gemini 4 Hydrogen Low.
+- [x] OmniRoute CLI **v3.8.56** installed and running locally on `http://localhost:20128`.
+- [x] Provider connections audited (`openrouter` and `nvidia` active; `antigravity` and `kiro` banned/inactive).
+- [x] OpenRouter `:free` candidate pricing (`$0`) verified against live `/api/v1/models` catalog.
+- [x] `free-stack` combo updated with `priority` strategy and verified 3-model OpenRouter sequence.
+- [x] Dry-run routing simulation (`omniroute simulate --combo free-stack --explain`) and isolated 2-step failover test (`200 OK` fallback) verified.
+- [x] Live `free-stack` smoke test returned `200 OK` (`nvidia/nemotron-3.5-lightning:free`).
+- [x] Claude Code persistently configured in `C:\Users\HP\.claude\settings.json` and verified via `omniroute doctor`.
 
 ### Still to verify
 
-- [ ] Record the exact OmniRoute version and installation command.
-- [ ] Capture the saved `free-stack` model sequence after the Priority change.
-- [ ] Verify the exact Claude Code environment/configuration used for the local gateway.
-- [ ] Run a controlled fallback test and confirm the backup target in usage logs.
-- [ ] Confirm free-tier quotas and billing conditions directly with each provider.
-- [ ] Retest models that previously returned rate-limited or timeout statuses.
+- [ ] Confirm free-tier daily/RPM quotas directly in OpenRouter and NVIDIA account dashboards.
+- [ ] Retest `openrouter/google/gemma-4-26b-a4b-it:free` later if desired as a 4th backup.
+- [ ] Implement FastAPI backend integration in `D:\OmniNexus-AI\backend\app\main.py`.
 
 ## 9. Security and repository hygiene
 
